@@ -1,0 +1,7 @@
+sku_code,scenario_name,price_delta_pct,variable_cost_delta_pct,fixed_cost_delta_pct,volume_delta_pct
+SKU-001,conservative,-5.0,12.0,5.0,-15.0
+SKU-001,base,0.0,0.0,0.0,0.0
+SKU-001,optimistic,5.0,-5.0,-5.0,20.0
+SKU-002,conservative,-3.0,10.0,5.0,-10.0
+SKU-002,base,0.0,0.0,0.0,0.0
+SKU-002,optimistic,8.0,-8.0,0.0,25.0

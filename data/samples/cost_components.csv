@@ -1,0 +1,9 @@
+sku_code,component_name,cost_type,unit_cost_idr,source_module,source_id
+SKU-001,Biji Kopi dan Susu,material,6200,procure-match,INV-2026-101
+SKU-001,Gula Aren Cair,material,1800,manual,
+SKU-001,Botol dan Stiker,packaging,1500,procure-match,INV-2026-102
+SKU-001,Ongkos Kirim Unit,channel_fee,1000,manual,
+SKU-002,Bahan Baku Kulit Kentang,material,7500,procure-match,INV-2026-201
+SKU-002,Pouch dan Label,packaging,2800,manual,
+SKU-002,Tenaga Kerja Langsung,direct_labor,2200,manual,
+SKU-002,Biaya Kirim Unit,channel_fee,1500,manual,
