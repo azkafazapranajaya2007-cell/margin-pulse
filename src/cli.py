@@ -23,15 +23,17 @@ from src.engine import (
     generate_sensitivity_matrix,
     solve_target_economics,
 )
+from src.erp_connector import sync_costs_from_procure_match
 
 
-def _bootstrap_db(base_dir: Path):
+def _bootstrap_db(base_dir: Path, seed_samples: bool = True):
     db_path = base_dir / "data" / "margin_pulse.db"
     schema_path = base_dir / "db" / "schema.sql"
     samples_dir = base_dir / "data" / "samples"
     conn = get_connection(db_path)
     init_db(conn, schema_path)
-    load_samples_from_csv(conn, samples_dir)
+    if seed_samples:
+        load_samples_from_csv(conn, samples_dir)
     return conn
 
 
@@ -134,6 +136,38 @@ def run_target_cli(base_dir: Path, target_profit: Decimal) -> None:
         conn.close()
 
 
+def _print_autopilot_report(conn, sku_filter: str | None, iterations: int, cost_vol: float) -> None:
+    items = fetch_products_and_costs(conn)
+    if sku_filter:
+        items = [(p, c) for p, c in items if p.sku_code == sku_filter]
+        if not items:
+            raise SystemExit(f"SKU '{sku_filter}' tidak ditemukan di database.")
+
+    profile = VolatilityProfile(cost_std_pct=cost_vol, iterations=iterations)
+
+    print(f"\nAUTONOMOUS MONTE CARLO PROFIT-AT-RISK ({iterations:,} iterasi | Volatilitas Biaya ±{cost_vol*100:.1f}%)")
+    print("=" * 96)
+    for product, costs in items:
+        unit_vc = sum(costs, Decimal("0"))
+        fixed_cost = product.fixed_cost_monthly_idr
+
+        mc = run_monte_carlo_par(
+            sku=product.sku_code,
+            base_price=product.selling_price_idr,
+            base_variable_cost=unit_vc,
+            fixed_cost_allocation=fixed_cost,
+            expected_units=int(product.planned_units_monthly),
+            profile=profile,
+        )
+        print(f"[{mc.sku}] {product.name}")
+        print(f"  Status Otonom   : {mc.autonomous_zone}")
+        print(f"  Mean Profit     : Rp {float(mc.mean_profit):>12,.0f} | Median Profit : Rp {float(mc.median_profit):>12,.0f}")
+        print(f"  VaR 95% (Floor) : Rp {float(mc.var_95_profit):>12,.0f} | Peluang Rugi  : {float(mc.loss_probability_pct):>5.2f}%")
+        print(f"  Price Floor Aman: Rp {float(mc.suggested_min_price):>12,.0f}")
+        print(f"  Tindakan Sistem : {mc.recommended_action}")
+        print("-" * 96)
+
+
 def run_autopilot_cli(
     base_dir: Path,
     sku_filter: str | None = None,
@@ -142,35 +176,35 @@ def run_autopilot_cli(
 ) -> None:
     conn = _bootstrap_db(base_dir)
     try:
-        items = fetch_products_and_costs(conn)
-        if sku_filter:
-            items = [(p, c) for p, c in items if p.sku_code == sku_filter]
-            if not items:
-                raise SystemExit(f"SKU '{sku_filter}' tidak ditemukan di database.")
+        _print_autopilot_report(conn, sku_filter, iterations, cost_vol)
+    finally:
+        conn.close()
 
-        profile = VolatilityProfile(cost_std_pct=cost_vol, iterations=iterations)
 
-        print(f"\nAUTONOMOUS MONTE CARLO PROFIT-AT-RISK ({iterations:,} iterasi | Volatilitas Biaya ±{cost_vol*100:.1f}%)")
+def run_erp_sync_cli(
+    base_dir: Path,
+    erp_db_path: Path,
+    iterations: int = 10_000,
+    cost_vol: float = 0.06,
+) -> None:
+    conn = _bootstrap_db(base_dir, seed_samples=True)
+    try:
+        changes = sync_costs_from_procure_match(conn, erp_db_path)
+        print(f"\nCROSS-REPO ERP SYNC: procure-match ({erp_db_path}) -> margin-pulse")
         print("=" * 96)
-        for product, costs in items:
-            unit_vc = sum(costs, Decimal("0"))
-            fixed_cost = product.fixed_cost_monthly_idr
-
-            mc = run_monte_carlo_par(
-                sku=product.sku_code,
-                base_price=product.selling_price_idr,
-                base_variable_cost=unit_vc,
-                fixed_cost_allocation=fixed_cost,
-                expected_units=int(product.planned_units_monthly),
-                profile=profile,
-            )
-            print(f"[{mc.sku}] {product.name}")
-            print(f"  Status Otonom   : {mc.autonomous_zone}")
-            print(f"  Mean Profit     : Rp {float(mc.mean_profit):>12,.0f} | Median Profit : Rp {float(mc.median_profit):>12,.0f}")
-            print(f"  VaR 95% (Floor) : Rp {float(mc.var_95_profit):>12,.0f} | Peluang Rugi  : {float(mc.loss_probability_pct):>5.2f}%")
-            print(f"  Price Floor Aman: Rp {float(mc.suggested_min_price):>12,.0f}")
-            print(f"  Tindakan Sistem : {mc.recommended_action}")
+        if not changes:
+            print("Tidak ada komponen dengan source_module='procure-match' yang cocok dengan PO/Invoice di procure-match.")
+        else:
+            print(f"{'SKU':<8} {'Komponen':<24} {'Source ID':<14} {'Tier':<22} {'Lama':>10} {'Baru':>10} {'Delta%':>8}")
             print("-" * 96)
+            for ch in changes:
+                print(
+                    f"{ch.sku_code:<8} {ch.component_name[:23]:<24} {ch.source_id:<14} "
+                    f"{ch.resolution_tier:<22} {float(ch.old_cost_idr):>10,.0f} "
+                    f"{float(ch.new_cost_idr):>10,.0f} {float(ch.delta_pct):>+7.1f}%"
+                )
+        # Langsung evaluasi ulang risiko otonom setelah biaya aktual masuk
+        _print_autopilot_report(conn, None, iterations, cost_vol)
     finally:
         conn.close()
 
@@ -225,12 +259,23 @@ def main() -> None:
     parser.add_argument("--target-profit", type=str, help="Hitung unit & harga minimal untuk target laba bulanan (IDR)")
     parser.add_argument("--autopilot", action="store_true", help="Jalankan simulasi Monte Carlo PaR & Bounded Autonomy")
     parser.add_argument("--optimize-budget", type=str, help="Optimalkan alokasi produksi berdasarkan batas modal kerja (IDR)")
+    parser.add_argument("--sync-erp", action="store_true", help="Sinkronkan biaya aktual dari procure-match lalu jalankan autopilot")
+    parser.add_argument("--erp-db", type=str, default=str(Path.home() / "procure-match" / "procure_match.db"), help="Path ke database SQLite procure-match")
     parser.add_argument("--sku", type=str, help="Filter kode SKU tertentu untuk mode --autopilot")
     parser.add_argument("--iterations", type=int, default=10_000, help="Jumlah iterasi Monte Carlo (default: 10000)")
     parser.add_argument("--cost-vol", type=float, default=0.06, help="Volatilitas biaya variabel, mis. 0.08 untuk 8%%")
     args = parser.parse_args()
 
     base_dir = Path(__file__).resolve().parent.parent
+
+    if args.sync_erp:
+        run_erp_sync_cli(
+            base_dir,
+            erp_db_path=Path(args.erp_db),
+            iterations=args.iterations,
+            cost_vol=args.cost_vol,
+        )
+        return
 
     if args.optimize_budget is not None:
         run_optimizer_cli(base_dir, Decimal(args.optimize_budget), cost_vol=args.cost_vol)
