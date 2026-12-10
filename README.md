@@ -2,111 +2,111 @@
 
 [![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/azkafazapranajaya2007-cell/margin-pulse?utm_source=readme&utm_medium=badge)
 
-**Margin-Pulse** adalah aplikasi analitik *unit economics*, simulasi risiko stokastik, dan mesin optimasi portofolio produksi otonom berbasis **Python 3 Standard Library** dan **SQLite** (*zero external dependencies*).
+**Margin-Pulse** is a unit economics analytics engine, stochastic risk simulator, and autonomous production portfolio optimizer built purely with the **Python 3 Standard Library** and **SQLite** (*zero external dependencies*).
 
-Dirancang untuk membantu pengambilan keputusan penetapan harga (*pricing strategy*), evaluasi struktur biaya variabel (COGS), penentuan titik impas (*Break-Even Point*), pemetaan risiko finansial berbasis **Monte Carlo Profit-at-Risk (PaR)**, serta alokasi modal kerja lintas SKU di bawah pagar pembatas **Bounded Autonomy**.
+Designed to support data-driven pricing strategies, variable cost (COGS) evaluations, Break-Even Point (BEP) modeling, **Monte Carlo Profit-at-Risk (PaR)** financial risk profiling, and multi-SKU working capital allocation under **Bounded Autonomy** guardrails.
 
 ---
 
-## Arsitektur Sistem
+## System Architecture
 
 [![Architecture diagram of azkafazapranajaya2007-cell/margin-pulse](https://gitdiagram.com/azkafazapranajaya2007-cell/margin-pulse/diagram.png)](https://gitdiagram.com/azkafazapranajaya2007-cell/margin-pulse?utm_source=readme&utm_medium=picture)
 
 ---
 
-## Fitur Utama
+## Key Features
 
-1. **Simulasi Skenario Multi-SKU (`--export-csv`)**
-   Menghitung *Effective Price*, *Unit Variable Cost*, *Contribution Margin* (IDR & %), *Gross Profit*, *Net Operating Profit*, dan *Break-Even Point (BEP)* di berbagai skenario (`conservative`, `base`, `optimistic`).
+1. **Multi-SKU Scenario Simulation (`--export-csv`)**
+   Computes *Effective Price*, *Unit Variable Cost*, *Contribution Margin* (IDR & %), *Gross Profit*, *Net Operating Profit*, and *Break-Even Point (BEP)* across predefined scenarios (`conservative`, `base`, `optimistic`).
 2. **Target Profit & Margin Floor Solver (`--target-profit`)**
-   Melakukan kalkulasi terbalik (*reverse unit economics*) untuk menentukan jumlah unit minimal yang harus terjual guna mencapai target laba bersih bulanan, batas harga jual minimal (*Break-Even Price Floor* & *Target Price Floor*), serta *Margin of Safety (MoS%)*.
+   Performs reverse unit economics calculations to determine the minimum sales volume required to hit a monthly net profit target, minimum viable selling prices (*Break-Even Price Floor* & *Target Price Floor*), and *Margin of Safety (MoS%)*.
 3. **2D Price-vs-Cost Sensitivity Matrix (`--sensitivity`)**
-   Menampilkan matriks sensitivitas dua dimensi yang memetakan dampak simultan fluktuasi harga jual (-10% s.d. +10%) dan perubahan biaya variabel (-5% s.d. +15%) terhadap laba bersih bulanan per SKU.
+   Renders a two-dimensional sensitivity matrix mapping the simultaneous impact of selling price variations (-10% to +10%) and variable cost fluctuations (-5% to +15%) on monthly net operating profit per SKU.
 4. **Autonomous Monte Carlo Profit-at-Risk & Bounded Autonomy (`--autopilot`)**
-   Menjalankan 10.000 simulasi stokastik terhadap volatilitas harga jual, biaya bahan baku, dan volume permintaan untuk menghitung *Mean/Median Profit*, *Value-at-Risk (VaR 95%)*, dan probabilitas rugi—sekaligus menetapkan zona keputusan otonom:
-   * `GREEN [AUTO_EXECUTE]`: Margin stabil, kapasitas produksi penuh & promo normal diizinkan.
-   * `YELLOW [AUTO_GUARDRAIL]`: Risiko moderat, blokir diskon berlebih & kunci *price floor* aman.
-   * `RED [APPROVAL_GATE]`: Risiko kritis, tahan ekspansi stok & ajukan persetujuan *re-pricing*.
+   Executes 10,000 stochastic simulations modeling price volatility, raw material cost fluctuations, and demand uncertainty to derive *Mean/Median Profit*, *95% Value-at-Risk (VaR 95%)*, and loss probability—automatically classifying each SKU into bounded autonomous control zones:
+   * `GREEN [AUTO_EXECUTE]`: Healthy margins; full production capacity and standard promotional discounts authorized.
+   * `YELLOW [AUTO_GUARDRAIL]`: Moderate downside risk; promotional discounts blocked and safe price floor enforced.
+   * `RED [APPROVAL_GATE]`: Critical loss probability; inventory expansion halted and human-in-the-loop re-pricing approval triggered.
 5. **Multi-Constraint Portfolio Optimizer (`--optimize-budget`)**
-   Mengoptimalkan alokasi unit produksi lintas SKU di bawah batas anggaran modal kerja berdasarkan rasio *Return on Working Capital*, sekaligus mematuhi pagar *Bounded Autonomy* dengan memblokir alokasi modal untuk SKU berstatus `RED`.
-6. **Presisi Finansial & Penyimpanan Terstruktur**
-   Menggunakan `decimal.Decimal` dengan pembulatan standar akuntansi (`ROUND_HALF_UP`) serta persistensi data relasional di SQLite yang otomatis di-seed dari berkas CSV.
+   Optimizes production unit allocation across multiple SKUs under a constrained working capital budget based on *Return on Working Capital*, strictly respecting Bounded Autonomy gates by blocking capital allocation to `RED`-zoned SKUs.
+6. **Financial Precision & Relational Persistence**
+   Uses `decimal.Decimal` with accounting-grade rounding (`ROUND_HALF_UP`) and relational SQLite storage automatically seeded from structured CSV files.
 
 ---
 
-## Struktur Direktori
+## Directory Structure
 
     margin-pulse/
     ├── db/
-    │   └── schema.sql              # Skema tabel relasional SQLite (products, cost_components, scenarios, results)
+    │   └── schema.sql              # Relational SQLite schema (products, cost_components, scenarios, results)
     ├── src/
     │   ├── __init__.py
-    │   ├── db.py                   # Koneksi SQLite, inisialisasi skema, seeding CSV, dan persistensi hasil
-    │   ├── engine.py               # Mesin kalkulasi unit economics, target solver, dan sensitivity matrix
+    │   ├── db.py                   # SQLite connection, schema initialization, CSV seeding, and result persistence
+    │   ├── engine.py               # Deterministic unit economics, target solver, and sensitivity matrix engine
     │   ├── autonomous.py           # Monte Carlo PaR simulator, Bounded Autonomy policy engine, & portfolio optimizer
-    │   └── cli.py                  # Antarmuka baris perintah (CLI) dan eksportir laporan CSV
+    │   └── cli.py                  # Command-line interface (CLI) and CSV report exporter
     ├── tests/
     │   ├── __init__.py
-    │   ├── test_engine.py          # Automated unit test suite untuk deterministic engine
-    │   └── test_autonomous.py      # Automated unit test suite untuk Monte Carlo PaR & portfolio optimizer
+    │   ├── test_engine.py          # Automated unit test suite for the deterministic engine
+    │   └── test_autonomous.py      # Automated unit test suite for Monte Carlo PaR & portfolio optimizer
     └── data/
         ├── samples/
-        │   ├── products.csv        # Data master produk, harga jual, biaya tetap, dan target volume
-        │   ├── cost_components.csv # Rincian komponen biaya variabel per SKU
-        │   └── scenarios.csv       # Parameter delta harga, biaya, dan volume per skenario
-        └── exports/                # Direktori output laporan simulasi & matriks dalam format CSV
+        │   ├── products.csv        # Product master data, selling prices, fixed costs, and planned monthly volumes
+        │   ├── cost_components.csv # Granular unit variable cost components per SKU
+        │   └── scenarios.csv       # Price, cost, and volume delta parameters per scenario
+        └── exports/                # Output directory for exported simulation and matrix CSV reports
 
 ---
 
-## Panduan Menjalankan
+## Usage Guide
 
-Pastikan **Python 3.10+** sudah terpasang di sistem Anda (tidak memerlukan instalasi pustaka pihak ketiga).
+Ensure **Python 3.10+** is installed on your system (no third-party packages required).
 
-### 1. Menjalankan Simulasi Skenario Standar
+### 1. Run Standard Scenario Simulation
 
     python -m src.cli
 
-Untuk mengekspor hasil simulasi ke `data/exports/simulation_results.csv`:
+To export simulation results to `data/exports/simulation_results.csv`:
 
     python -m src.cli --export-csv
 
-### 2. Analisis Target Laba & Price Floor
+### 2. Target Profit & Price Floor Analysis
 
-Menghitung volume penjualan minimal dan batas harga bawah untuk mencapai target laba bersih bulanan tertentu (contoh: Rp 5.000.000):
+Calculate minimum unit sales and price floors needed to achieve a specific monthly net profit target (e.g., IDR 5,000,000):
 
     python -m src.cli --target-profit 5000000
 
-### 3. Matriks Sensitivitas Harga vs. Biaya Variabel (COGS)
+### 3. 2D Price vs. Variable Cost (COGS) Sensitivity Matrix
 
-Menampilkan matriks dampak perubahan harga dan biaya variabel untuk SKU tertentu (contoh: `SKU-001`):
+Display the price-and-cost sensitivity matrix for a specific SKU (e.g., `SKU-001`):
 
     python -m src.cli --sensitivity SKU-001
 
-Tambahkan flag `--export-csv` untuk menyimpan matriks ke `data/exports/sensitivity_sku-001.csv`:
+Add `--export-csv` to save the matrix to `data/exports/sensitivity_sku-001.csv`:
 
     python -m src.cli --sensitivity SKU-001 --export-csv
 
 ### 4. Autonomous Monte Carlo Profit-at-Risk (`--autopilot`)
 
-Menjalankan 10.000 simulasi risiko stokastik dan evaluasi *Bounded Autonomy* pada seluruh portofolio SKU (atau filter dengan `--sku SKU-001`):
+Run 10,000 stochastic risk simulations and Bounded Autonomy evaluations across all SKUs (or filter with `--sku SKU-001`):
 
     python -m src.cli --autopilot --cost-vol 0.08 --iterations 10000
 
 ### 5. Multi-Constraint Portfolio Optimizer (`--optimize-budget`)
 
-Menentukan alokasi produksi optimal di bawah batas anggaran modal kerja tertentu (contoh: Rp 5.000.000):
+Determine optimal production allocation under a fixed working capital budget (e.g., IDR 5,000,000):
 
     python -m src.cli --optimize-budget 5000000
 
-### 6. Menjalankan Automated Unit Tests
+### 6. Run Automated Unit Tests
 
     python -m unittest discover -s tests -v
 
 ---
 
-## Contoh Output Analitik
+## Sample Analytics Output
 
-### Output Simulasi Deterministik
+### Deterministic Simulation Output
 
     SKU      Skenario        CM/Unit     CM%      Laba/Bln    BEP
     --------------------------------------------------------------
@@ -117,7 +117,7 @@ Menentukan alokasi produksi optimal di bawah batas anggaran modal kerja tertentu
     SKU-002  base             18,000  56.25%     3,300,000    167
     SKU-002  optimistic       21,680  62.73%     6,485,000    139
 
-### Output Autonomous Portfolio Optimizer (`--optimize-budget 5000000`)
+### Autonomous Portfolio Optimizer Output (`--optimize-budget 5000000`)
 
     AUTONOMOUS PORTFOLIO OPTIMIZER | Anggaran Modal Kerja: Rp 5,000,000
     ================================================================================================
@@ -136,12 +136,12 @@ Menentukan alokasi produksi optimal di bawah batas anggaran modal kerja tertentu
 
 ---
 
-## Arsitektur & Integrasi ERP
+## ERP Architecture & Integration
 
-Tabel `products` dan `cost_components` menyertakan kolom metadata `source_ref`, `source_module`, dan `source_id` yang dirancang untuk mendukung integrasi lintas-modul dengan sistem *procurement* (seperti `procure-match`) maupun *cashflow ledger* (`finflow-ledger`), sehingga biaya variabel aktual dari *Purchase Order* atau *Vendor Invoice* dapat disinkronkan langsung ke dalam simulasi margin dan evaluasi risiko otonom.
+The `products` and `cost_components` tables include `source_ref`, `source_module`, and `source_id` metadata columns designed for cross-module integration with procurement systems (such as `procure-match`) and cashflow ledgers (`finflow-ledger`), enabling actual unit costs from Purchase Orders or Vendor Invoices to be synchronized directly into margin simulations and autonomous risk evaluations.
 
 ---
 
-## Lisensi
+## License
 
-Proyek ini dirilis untuk keperluan edukasi, riset rekayasa sistem informasi, dan portofolio pengembangan perangkat lunak bisnis.
+Released for educational purposes, information systems engineering research, and enterprise software development portfolios.
