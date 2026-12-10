@@ -23,7 +23,7 @@ from src.engine import (
     generate_sensitivity_matrix,
     solve_target_economics,
 )
-from src.erp_connector import sync_costs_from_procure_match
+from src.erp_connector import push_portfolio_to_finflow, sync_costs_from_procure_match
 
 
 def _bootstrap_db(base_dir: Path, seed_samples: bool = True):
@@ -203,51 +203,101 @@ def run_erp_sync_cli(
                     f"{ch.resolution_tier:<22} {float(ch.old_cost_idr):>10,.0f} "
                     f"{float(ch.new_cost_idr):>10,.0f} {float(ch.delta_pct):>+7.1f}%"
                 )
-        # Langsung evaluasi ulang risiko otonom setelah biaya aktual masuk
         _print_autopilot_report(conn, None, iterations, cost_vol)
     finally:
         conn.close()
 
 
+def _execute_portfolio_optimization(conn, budget: Decimal, iterations: int, cost_vol: float):
+    profile = VolatilityProfile(cost_std_pct=cost_vol, iterations=iterations)
+    portfolio_inputs: list[PortfolioSkuInput] = []
+
+    for product, costs in fetch_products_and_costs(conn):
+        unit_vc = sum(costs, Decimal("0"))
+        mc = run_monte_carlo_par(
+            sku=product.sku_code,
+            base_price=product.selling_price_idr,
+            base_variable_cost=unit_vc,
+            fixed_cost_allocation=product.fixed_cost_monthly_idr,
+            expected_units=int(product.planned_units_monthly),
+            profile=profile,
+        )
+        portfolio_inputs.append(
+            PortfolioSkuInput(
+                sku=product.sku_code,
+                name=product.name,
+                selling_price=product.selling_price_idr,
+                unit_variable_cost=unit_vc,
+                fixed_cost=product.fixed_cost_monthly_idr,
+                max_demand_units=int(product.planned_units_monthly),
+                autonomous_zone=mc.autonomous_zone,
+            )
+        )
+
+    opt = optimize_production_portfolio(portfolio_inputs, budget)
+    print(f"\nAUTONOMOUS PORTFOLIO OPTIMIZER | Anggaran Modal Kerja: Rp {float(opt.budget_limit):,.0f}")
+    print("=" * 96)
+    for a in opt.allocations:
+        print(f"[{a.sku}] {a.name}")
+        print(f"  Alokasi Produksi : {a.allocated_units:,} / {a.max_demand_units:,} unit")
+        print(f"  Modal Terpakai   : Rp {float(a.working_capital_used):>12,.0f} | Laba Bersih Proyeksi : Rp {float(a.expected_net_profit):>12,.0f}")
+        print(f"  Keputusan Mesin  : {a.decision_note}")
+        print("-" * 96)
+    print(f"Total Modal Terpakai : Rp {float(opt.budget_used):,.0f} (Sisa Kas: Rp {float(opt.budget_remaining):,.0f})")
+    print(f"Total Laba Portofolio: Rp {float(opt.total_net_profit):,.0f} / bulan")
+    return opt
+
+
 def run_optimizer_cli(base_dir: Path, budget: Decimal, cost_vol: float = 0.06) -> None:
     conn = _bootstrap_db(base_dir)
     try:
-        profile = VolatilityProfile(cost_std_pct=cost_vol, iterations=10_000)
-        portfolio_inputs: list[PortfolioSkuInput] = []
+        _execute_portfolio_optimization(conn, budget, iterations=10_000, cost_vol=cost_vol)
+    finally:
+        conn.close()
 
-        for product, costs in fetch_products_and_costs(conn):
-            unit_vc = sum(costs, Decimal("0"))
-            mc = run_monte_carlo_par(
-                sku=product.sku_code,
-                base_price=product.selling_price_idr,
-                base_variable_cost=unit_vc,
-                fixed_cost_allocation=product.fixed_cost_monthly_idr,
-                expected_units=int(product.planned_units_monthly),
-                profile=profile,
-            )
-            portfolio_inputs.append(
-                PortfolioSkuInput(
-                    sku=product.sku_code,
-                    name=product.name,
-                    selling_price=product.selling_price_idr,
-                    unit_variable_cost=unit_vc,
-                    fixed_cost=product.fixed_cost_monthly_idr,
-                    max_demand_units=int(product.planned_units_monthly),
-                    autonomous_zone=mc.autonomous_zone,
+
+def run_closed_loop_cli(
+    base_dir: Path,
+    erp_db_path: Path,
+    finflow_db_path: Path,
+    budget: Decimal,
+    iterations: int = 10_000,
+    cost_vol: float = 0.06,
+) -> None:
+    conn = _bootstrap_db(base_dir, seed_samples=True)
+    try:
+        print("\n" + "#" * 96)
+        print("CLOSED-LOOP AUTONOMOUS ERP PIPELINE: procure-match -> margin-pulse -> finflow-ledger")
+        print("#" * 96)
+
+        # Stage 1: Upstream Cost Sync
+        changes = sync_costs_from_procure_match(conn, erp_db_path)
+        print(f"\n[STAGE 1/3] UPSTREAM PROCUREMENT SYNC ({erp_db_path.name})")
+        if not changes:
+            print("  -> Tidak ada pembaruan harga baru yang cocok di procure-match (menggunakan baseline).")
+        else:
+            for ch in changes:
+                print(
+                    f"  -> {ch.sku_code} | {ch.component_name}: Rp {float(ch.old_cost_idr):,.0f} -> "
+                    f"Rp {float(ch.new_cost_idr):,.0f} ({float(ch.delta_pct):+.1f}%) via {ch.resolution_tier}"
                 )
-            )
 
-        opt = optimize_production_portfolio(portfolio_inputs, budget)
-        print(f"\nAUTONOMOUS PORTFOLIO OPTIMIZER | Anggaran Modal Kerja: Rp {float(opt.budget_limit):,.0f}")
-        print("=" * 96)
-        for a in opt.allocations:
-            print(f"[{a.sku}] {a.name}")
-            print(f"  Alokasi Produksi : {a.allocated_units:,} / {a.max_demand_units:,} unit")
-            print(f"  Modal Terpakai   : Rp {float(a.working_capital_used):>12,.0f} | Laba Bersih Proyeksi : Rp {float(a.expected_net_profit):>12,.0f}")
-            print(f"  Keputusan Mesin  : {a.decision_note}")
-            print("-" * 96)
-        print(f"Total Modal Terpakai : Rp {float(opt.budget_used):,.0f} (Sisa Kas: Rp {float(opt.budget_remaining):,.0f})")
-        print(f"Total Laba Portofolio: Rp {float(opt.total_net_profit):,.0f} / bulan\n")
+        # Stage 2: Autonomous Monte Carlo & Portfolio Optimization
+        print("\n[STAGE 2/3] MONTE CARLO PAR & BOUNDED PORTFOLIO OPTIMIZATION")
+        opt = _execute_portfolio_optimization(conn, budget, iterations=iterations, cost_vol=cost_vol)
+
+        # Stage 3: Downstream FinFlow Ledger Posting
+        print(f"\n[STAGE 3/3] DOWNSTREAM CASHFLOW LEDGER POSTING ({finflow_db_path})")
+        ledger_records = push_portfolio_to_finflow(opt, finflow_db_path)
+        if not ledger_records:
+            print("  -> Tidak ada alokasi produksi yang disetujui untuk dicatat ke finflow-ledger.")
+        else:
+            for rec in ledger_records:
+                print(
+                    f"  -> [{rec.status}] {rec.tx_id:<6} | {rec.tx_type:<10} | bucket={rec.bucket:<7} | "
+                    f"Rp {float(rec.amount):>12,.0f} | {rec.category}"
+                )
+        print("\n" + "#" * 96 + "\n")
     finally:
         conn.close()
 
@@ -260,13 +310,27 @@ def main() -> None:
     parser.add_argument("--autopilot", action="store_true", help="Jalankan simulasi Monte Carlo PaR & Bounded Autonomy")
     parser.add_argument("--optimize-budget", type=str, help="Optimalkan alokasi produksi berdasarkan batas modal kerja (IDR)")
     parser.add_argument("--sync-erp", action="store_true", help="Sinkronkan biaya aktual dari procure-match lalu jalankan autopilot")
+    parser.add_argument("--closed-loop", action="store_true", help="Jalankan siklus penuh: procure-match -> margin-pulse -> finflow-ledger")
+    parser.add_argument("--budget", type=str, default="5000000", help="Anggaran modal kerja untuk mode --closed-loop (default: 5000000)")
     parser.add_argument("--erp-db", type=str, default=str(Path.home() / "procure-match" / "procure_match.db"), help="Path ke database SQLite procure-match")
+    parser.add_argument("--finflow-db", type=str, default=str(Path.home() / "finflow-ledger" / "data" / "finflow_db.json"), help="Path ke database JSON finflow-ledger")
     parser.add_argument("--sku", type=str, help="Filter kode SKU tertentu untuk mode --autopilot")
     parser.add_argument("--iterations", type=int, default=10_000, help="Jumlah iterasi Monte Carlo (default: 10000)")
     parser.add_argument("--cost-vol", type=float, default=0.06, help="Volatilitas biaya variabel, mis. 0.08 untuk 8%%")
     args = parser.parse_args()
 
     base_dir = Path(__file__).resolve().parent.parent
+
+    if args.closed_loop:
+        run_closed_loop_cli(
+            base_dir,
+            erp_db_path=Path(args.erp_db),
+            finflow_db_path=Path(args.finflow_db),
+            budget=Decimal(args.budget),
+            iterations=args.iterations,
+            cost_vol=args.cost_vol,
+        )
+        return
 
     if args.sync_erp:
         run_erp_sync_cli(
