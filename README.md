@@ -1,8 +1,16 @@
 # Margin-Pulse — Autonomous Unit Economics & Margin Simulator (v2.0)
 
+[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/azkafazapranajaya2007-cell/margin-pulse?utm_source=readme&utm_medium=badge)
+
 **Margin-Pulse** adalah aplikasi analitik *unit economics*, simulasi risiko stokastik, dan mesin optimasi portofolio produksi otonom berbasis **Python 3 Standard Library** dan **SQLite** (*zero external dependencies*).
 
 Dirancang untuk membantu pengambilan keputusan penetapan harga (*pricing strategy*), evaluasi struktur biaya variabel (COGS), penentuan titik impas (*Break-Even Point*), pemetaan risiko finansial berbasis **Monte Carlo Profit-at-Risk (PaR)**, serta alokasi modal kerja lintas SKU di bawah pagar pembatas **Bounded Autonomy**.
+
+---
+
+## Arsitektur Sistem
+
+[![Architecture diagram of azkafazapranajaya2007-cell/margin-pulse](https://gitdiagram.com/azkafazapranajaya2007-cell/margin-pulse/diagram.png)](https://gitdiagram.com/azkafazapranajaya2007-cell/margin-pulse?utm_source=readme&utm_medium=picture)
 
 ---
 
