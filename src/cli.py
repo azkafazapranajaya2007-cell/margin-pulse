@@ -3,6 +3,12 @@ import csv
 from decimal import Decimal
 from pathlib import Path
 
+from src.autonomous import (
+    PortfolioSkuInput,
+    VolatilityProfile,
+    optimize_production_portfolio,
+    run_monte_carlo_par,
+)
 from src.db import (
     fetch_products_and_costs,
     fetch_scenarios_for_sku,
@@ -128,14 +134,116 @@ def run_target_cli(base_dir: Path, target_profit: Decimal) -> None:
         conn.close()
 
 
+def run_autopilot_cli(
+    base_dir: Path,
+    sku_filter: str | None = None,
+    iterations: int = 10_000,
+    cost_vol: float = 0.06,
+) -> None:
+    conn = _bootstrap_db(base_dir)
+    try:
+        items = fetch_products_and_costs(conn)
+        if sku_filter:
+            items = [(p, c) for p, c in items if p.sku_code == sku_filter]
+            if not items:
+                raise SystemExit(f"SKU '{sku_filter}' tidak ditemukan di database.")
+
+        profile = VolatilityProfile(cost_std_pct=cost_vol, iterations=iterations)
+
+        print(f"\nAUTONOMOUS MONTE CARLO PROFIT-AT-RISK ({iterations:,} iterasi | Volatilitas Biaya ±{cost_vol*100:.1f}%)")
+        print("=" * 96)
+        for product, costs in items:
+            unit_vc = sum(costs, Decimal("0"))
+            fixed_cost = product.fixed_cost_monthly_idr
+
+            mc = run_monte_carlo_par(
+                sku=product.sku_code,
+                base_price=product.selling_price_idr,
+                base_variable_cost=unit_vc,
+                fixed_cost_allocation=fixed_cost,
+                expected_units=int(product.planned_units_monthly),
+                profile=profile,
+            )
+            print(f"[{mc.sku}] {product.name}")
+            print(f"  Status Otonom   : {mc.autonomous_zone}")
+            print(f"  Mean Profit     : Rp {float(mc.mean_profit):>12,.0f} | Median Profit : Rp {float(mc.median_profit):>12,.0f}")
+            print(f"  VaR 95% (Floor) : Rp {float(mc.var_95_profit):>12,.0f} | Peluang Rugi  : {float(mc.loss_probability_pct):>5.2f}%")
+            print(f"  Price Floor Aman: Rp {float(mc.suggested_min_price):>12,.0f}")
+            print(f"  Tindakan Sistem : {mc.recommended_action}")
+            print("-" * 96)
+    finally:
+        conn.close()
+
+
+def run_optimizer_cli(base_dir: Path, budget: Decimal, cost_vol: float = 0.06) -> None:
+    conn = _bootstrap_db(base_dir)
+    try:
+        profile = VolatilityProfile(cost_std_pct=cost_vol, iterations=10_000)
+        portfolio_inputs: list[PortfolioSkuInput] = []
+
+        for product, costs in fetch_products_and_costs(conn):
+            unit_vc = sum(costs, Decimal("0"))
+            mc = run_monte_carlo_par(
+                sku=product.sku_code,
+                base_price=product.selling_price_idr,
+                base_variable_cost=unit_vc,
+                fixed_cost_allocation=product.fixed_cost_monthly_idr,
+                expected_units=int(product.planned_units_monthly),
+                profile=profile,
+            )
+            portfolio_inputs.append(
+                PortfolioSkuInput(
+                    sku=product.sku_code,
+                    name=product.name,
+                    selling_price=product.selling_price_idr,
+                    unit_variable_cost=unit_vc,
+                    fixed_cost=product.fixed_cost_monthly_idr,
+                    max_demand_units=int(product.planned_units_monthly),
+                    autonomous_zone=mc.autonomous_zone,
+                )
+            )
+
+        opt = optimize_production_portfolio(portfolio_inputs, budget)
+        print(f"\nAUTONOMOUS PORTFOLIO OPTIMIZER | Anggaran Modal Kerja: Rp {float(opt.budget_limit):,.0f}")
+        print("=" * 96)
+        for a in opt.allocations:
+            print(f"[{a.sku}] {a.name}")
+            print(f"  Alokasi Produksi : {a.allocated_units:,} / {a.max_demand_units:,} unit")
+            print(f"  Modal Terpakai   : Rp {float(a.working_capital_used):>12,.0f} | Laba Bersih Proyeksi : Rp {float(a.expected_net_profit):>12,.0f}")
+            print(f"  Keputusan Mesin  : {a.decision_note}")
+            print("-" * 96)
+        print(f"Total Modal Terpakai : Rp {float(opt.budget_used):,.0f} (Sisa Kas: Rp {float(opt.budget_remaining):,.0f})")
+        print(f"Total Laba Portofolio: Rp {float(opt.total_net_profit):,.0f} / bulan\n")
+    finally:
+        conn.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Margin Pulse Unit Economics CLI")
     parser.add_argument("--export-csv", action="store_true", help="Export hasil ke data/exports/")
     parser.add_argument("--sensitivity", metavar="SKU_CODE", help="Tampilkan matriks sensitivitas harga vs COGS")
     parser.add_argument("--target-profit", type=str, help="Hitung unit & harga minimal untuk target laba bulanan (IDR)")
+    parser.add_argument("--autopilot", action="store_true", help="Jalankan simulasi Monte Carlo PaR & Bounded Autonomy")
+    parser.add_argument("--optimize-budget", type=str, help="Optimalkan alokasi produksi berdasarkan batas modal kerja (IDR)")
+    parser.add_argument("--sku", type=str, help="Filter kode SKU tertentu untuk mode --autopilot")
+    parser.add_argument("--iterations", type=int, default=10_000, help="Jumlah iterasi Monte Carlo (default: 10000)")
+    parser.add_argument("--cost-vol", type=float, default=0.06, help="Volatilitas biaya variabel, mis. 0.08 untuk 8%%")
     args = parser.parse_args()
 
     base_dir = Path(__file__).resolve().parent.parent
+
+    if args.optimize_budget is not None:
+        run_optimizer_cli(base_dir, Decimal(args.optimize_budget), cost_vol=args.cost_vol)
+        return
+
+    if args.autopilot:
+        run_autopilot_cli(
+            base_dir,
+            sku_filter=args.sku.strip() if args.sku else None,
+            iterations=args.iterations,
+            cost_vol=args.cost_vol,
+        )
+        return
 
     if args.sensitivity:
         run_sensitivity_cli(base_dir, args.sensitivity.strip(), export_csv=args.export_csv)
